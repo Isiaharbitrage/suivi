@@ -22,9 +22,7 @@ export const autoAuth = {
 };
 
 // ---------------------------------------------------------------
-// Espace coaching (second projet Firebase, voir le README du site coaching)
-// À remplir une fois le projet coaching créé. Tant que ce n'est pas fait,
-// le bouton « Publier au coaching » te le signale simplement.
+// Espace coaching (second projet Firebase)
 // ---------------------------------------------------------------
 export const coachingConfig = {
   apiKey: "AIzaSyBgNgTno_RCh0IBEN4bIYc1dbJeHkHwH6M",

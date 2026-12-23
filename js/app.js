@@ -630,14 +630,14 @@ function pbpRowHtml(row, i) {
 
   return `
     <tr id="pbp-row-${i}">
-      <td><div class="pbp-clip-cell"><input type="text" data-i="${i}" data-f="clip" value="${escapeAttr(row.clip)}" placeholder="Clip…">${clipLink}</div></td>
-      <td class="pbp-num">${i + 1}</td>
-      <td>${selHtml(i, 'cds', CDS_OPTIONS, row.cds, 'CDS')}</td>
-      <td>${timingCell}</td>
-      <td>${bonTiming}</td>
-      <td>${natureCell}</td>
-      <td><div class="pbp-detail-stack">${detail}</div></td>
-      <td><input type="text" data-i="${i}" data-f="iotMeca" value="${escapeAttr(row.iotMeca)}" placeholder="Remarque…"></td>
+      <td data-label="Clip" class="c-clip"><div class="pbp-clip-cell"><input type="text" data-i="${i}" data-f="clip" value="${escapeAttr(row.clip)}" placeholder="Clip…">${clipLink}</div></td>
+      <td class="pbp-num" data-label="Action n°${i + 1}">${i + 1}</td>
+      <td data-label="CDS">${selHtml(i, 'cds', CDS_OPTIONS, row.cds, 'CDS')}</td>
+      <td data-label="Timing">${timingCell}</td>
+      <td data-label="Bon timing">${bonTiming}</td>
+      <td data-label="Nature">${natureCell}</td>
+      <td data-label="Détail" class="c-full"><div class="pbp-detail-stack">${detail}</div></td>
+      <td data-label="IOT / MECA" class="c-full"><input type="text" data-i="${i}" data-f="iotMeca" value="${escapeAttr(row.iotMeca)}" placeholder="Remarque…"></td>
     </tr>
   `;
 }
@@ -832,6 +832,7 @@ function renderStatAnalytique() {
         <h2 class="view-title">Statistique analytique</h2>
         <p class="view-sub">Analyse détaillée, agrégée sur toutes tes fiches play-by-play.</p>
       </div>
+      ${allPbpRows.length ? '<button class="btn btn-primary" id="stat-pdf-btn">⬇ Télécharger le récap (PDF)</button>' : ''}
     </div>
 
     ${allPbpRows.length ? `
@@ -874,6 +875,163 @@ function renderStatAnalytique() {
       </div>
     ` : `<div class="panel">${emptyState("Pas encore de données", "Remplis une analyse play-by-play sur au moins un match pour voir apparaître ces statistiques.")}</div>`}
   `;
+  const pdfBtn = document.getElementById('stat-pdf-btn');
+  if (pdfBtn) pdfBtn.addEventListener('click', exportStatAnalytiquePdf);
+}
+
+/* ---------------- Récap PDF de la statistique analytique ---------------- */
+function themeStat(rows, pred) {
+  const matching = rows.filter(pred);
+  const cc = matching.filter(r => r.cds === 'CC').length;
+  const ic = matching.filter(r => r.cds === 'IC').length;
+  const n = cc + ic;
+  return { cc, ic, n, pct: n ? Math.round((cc / n) * 100) : null };
+}
+
+function exportStatAnalytiquePdf() {
+  if (!window.jspdf) { alert("Le générateur de PDF n'a pas pu se charger. Vérifie ta connexion internet et réessaie."); return; }
+  const rows = [];
+  matches.forEach(m => (m.playByPlay || []).forEach(r => rows.push(r)));
+  if (!rows.length) return;
+
+  const s = computePbpStats(rows);
+  const matchsAnalyses = matches.filter(m => (m.playByPlay || []).some(hasAnyData)).length;
+  const evalValues = matches.map(m => m.evaluation).filter(v => v !== undefined && v !== null && v !== '').map(Number).filter(v => !isNaN(v));
+  const avgEval = evalValues.length ? (evalValues.reduce((a, b) => a + b, 0) / evalValues.length).toFixed(1) : null;
+  const mcCount = rows.filter(r => r.cds === 'MC').length;
+  const totalGCT = rows.filter(r => r.cds === 'G-CT-CJ' && r.gctcj).length;
+  const goodGCT = rows.filter(r => r.cds === 'G-CT-CJ' && r.gctcj === 'GOOD').length;
+  const pct = (v) => v != null ? v + ' %' : '-';
+
+  // Rubriques : faute (par thème) et violation (par thème)
+  const groups = [
+    { section: 'faute', title: 'Type de faute', ranked: false, items: [
+      ['OFF', r => r.fauteType === 'OFF'], ['DEF', r => r.fauteType === 'DEF'], ['REB', r => r.fauteType === 'REB'],
+      ['FT', r => r.fauteType === 'FT'], ['AOS', r => r.fauteDefAos === 'AOS'], ['nAOS', r => r.fauteDefAos === 'nAOS']] },
+    { section: 'faute', title: 'Fautes défensives - thèmes', ranked: true,
+      items: FAUTE_DEF_TYPES.map(t => [t, r => r.fauteDefType === t]) },
+    { section: 'faute', title: 'Fautes offensives - thèmes', ranked: true,
+      items: FAUTE_OFF_TYPES.map(t => [t, r => r.fauteOffType === t]) },
+    { section: 'violation', title: 'Violations - thèmes', ranked: true,
+      items: VIOLATION_TYPES.map(t => [t, r => r.violationType === t]) }
+  ];
+  groups.forEach(g => { g.stats = g.items.map(([label, pred]) => ({ label, group: g, ...themeStat(rows, pred) })); });
+
+  // Classement : 2 thèmes les mieux arbitrés et 2 les moins bien arbitrés
+  const all = groups.filter(g => g.ranked).flatMap(g => g.stats).filter(x => x.n > 0);
+  const solid = all.filter(x => x.n >= 3);
+  const pool = solid.length >= 4 ? solid : all;
+  const sorted = [...pool].sort((a, b) => (b.pct - a.pct) || (b.n - a.n));
+  const nBest = Math.min(2, Math.floor(sorted.length / 2));
+  const best = sorted.slice(0, nBest);
+  const worst = sorted.slice(sorted.length - nBest).reverse();
+  const tagOf = new Map();
+  best.forEach(x => tagOf.set(x, 'Point fort'));
+  worst.forEach(x => tagOf.set(x, 'À travailler'));
+  const nameOf = (x) => `${x.group.section === 'violation' ? 'Violation' : 'Faute'} ${x.label}${x.group.title.includes('défens') ? ' (déf.)' : x.group.title.includes('offens') ? ' (off.)' : ''}`;
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const M = 14;
+  const GREEN = [22, 163, 74], ORANGE = [232, 96, 12], DARK = [30, 34, 48];
+
+  // En-tête
+  doc.setFillColor(...DARK); doc.rect(0, 0, W, 26, 'F');
+  doc.setFillColor(...ORANGE); doc.rect(0, 26, W, 1.4, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+  doc.text('Statistique analytique', M, 13);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  doc.text(`Récapitulatif arbitrage  -  ${matchsAnalyses} match${matchsAnalyses > 1 ? 's' : ''} analysé${matchsAnalyses > 1 ? 's' : ''}  -  édité le ${new Date().toLocaleDateString('fr-FR')}`, M, 20);
+  doc.setTextColor(30, 30, 30);
+
+  // Vue d'ensemble
+  let y = 36;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.text("Vue d'ensemble", M, y);
+  doc.autoTable({
+    startY: y + 3, theme: 'grid', margin: { left: M, right: M },
+    head: [['Indicateur', 'Résultat']],
+    body: [
+      ['Fautes sifflées par match', matchsAnalyses ? (s.fautesSifflees / matchsAnalyses).toFixed(1) : '-'],
+      ['MC par match', matchsAnalyses ? (mcCount / matchsAnalyses).toFixed(1) : '-'],
+      ["Moyenne d'évaluation", avgEval != null ? avgEval : '-'],
+      ['Bons coups de sifflet', pct(s.pctBons)],
+      ['Bon timing', s.pctBonTiming != null ? `${s.pctBonTiming} %  (${s.totalTimings} coups jugés)` : '-'],
+      ['Décisions justes sur CW (dans le bon timing)', s.pctBonCW != null ? `${s.pctBonCW} %  (${s.bonsCW} bonnes / ${s.mauvaisCW} mauvaises)` : '-'],
+      ['G-CT-CJ : GOOD', totalGCT ? `${Math.round((goodGCT / totalGCT) * 100)} %  (${totalGCT} jugés)` : '-'],
+      ['SIMU : GOOD', s.pctGoodSimu != null ? `${s.pctGoodSimu} %  (${s.goodSimu} good / ${s.badSimu} bad)` : '-']
+    ],
+    styles: { fontSize: 9.5, cellPadding: 2.4 },
+    headStyles: { fillColor: DARK },
+    columnStyles: { 0: { cellWidth: 100 }, 1: { fontStyle: 'bold' } },
+    alternateRowStyles: { fillColor: [247, 247, 249] }
+  });
+
+  // Synthèse encadrée en vert
+  y = doc.lastAutoTable.finalY + 9;
+  const line = (x) => `${nameOf(x)}  -  ${x.pct} % (${x.cc}/${x.n})`;
+  const boxH = 12 + Math.max(best.length, worst.length, 1) * 6.5 + 2;
+  if (y + boxH > H - 20) { doc.addPage(); y = 20; }
+  doc.setDrawColor(...GREEN); doc.setLineWidth(0.9); doc.roundedRect(M, y, W - 2 * M, boxH, 2, 2, 'S');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...GREEN);
+  doc.text('Les 2 mieux arbitrés', M + 4, y + 7);
+  doc.text('Les 2 moins bien arbitrés', M + (W - 2 * M) / 2 + 2, y + 7);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(30, 30, 30);
+  if (!sorted.length) doc.text('Pas encore assez de données.', M + 4, y + 14);
+  best.forEach((x, i) => doc.text(line(x), M + 4, y + 14 + i * 6.5, { maxWidth: (W - 2 * M) / 2 - 8 }));
+  worst.forEach((x, i) => doc.text(line(x), M + (W - 2 * M) / 2 + 2, y + 14 + i * 6.5, { maxWidth: (W - 2 * M) / 2 - 8 }));
+  y += boxH + 10;
+
+  // Tableaux par rubrique
+  const drawSection = (title, section) => {
+    if (y > H - 50) { doc.addPage(); y = 20; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(30, 30, 30);
+    doc.text(title, M, y);
+    const body = [];
+    groups.filter(g => g.section === section).forEach(g => {
+      // Les thèmes jamais rencontrés ne sont pas listés (PDF plus lisible) ; les types généraux restent toujours affichés
+      const list = g.ranked ? g.stats.filter(x => x.n > 0) : g.stats;
+      if (!list.length) return;
+      body.push([{ content: g.title, colSpan: 5, styles: { fillColor: [236, 238, 243], fontStyle: 'bold', textColor: [60, 64, 80] } }]);
+      list.forEach(x => body.push([
+        x.label, x.n ? x.cc : '-', x.n ? x.ic : '-', x.pct != null ? x.pct + ' %' : '-', tagOf.get(x) || ''
+      ]));
+    });
+    if (!body.length) body.push([{ content: 'Aucune donnée pour cette rubrique.', colSpan: 5, styles: { textColor: [120, 120, 130] } }]);
+    doc.autoTable({
+      startY: y + 3, theme: 'plain', margin: { left: M, right: M },
+      head: [['Thème', 'Bonnes (CC)', 'Incorrectes (IC)', 'Justesse', '']],
+      body,
+      styles: { fontSize: 9.5, cellPadding: 2.2, lineColor: [225, 228, 235], lineWidth: { bottom: 0.2 } },
+      headStyles: { fillColor: DARK, textColor: 255, lineWidth: 0 },
+      columnStyles: { 0: { cellWidth: 46, fontStyle: 'bold' }, 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center', fontStyle: 'bold' }, 4: { halign: 'right', textColor: GREEN, fontStyle: 'bold' } },
+      didDrawCell: (d) => {
+        if (d.section !== 'body') return;
+        const tag = d.row.raw && d.row.raw[4];
+        if (tag !== 'Point fort' && tag !== 'À travailler') return;
+        doc.setDrawColor(...GREEN); doc.setLineWidth(0.7);
+        const { x, y: cy, width, height } = d.cell;
+        doc.line(x, cy, x + width, cy); doc.line(x, cy + height, x + width, cy + height);
+        if (d.column.index === 0) doc.line(x, cy, x, cy + height);
+        if (d.column.index === 4) doc.line(x + width, cy, x + width, cy + height);
+      }
+    });
+    y = doc.lastAutoTable.finalY + 10;
+  };
+  drawSection('Fautes', 'faute');
+  drawSection('Violations', 'violation');
+
+  if (y > H - 28) { doc.addPage(); y = 20; }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 130);
+  doc.text(`Justesse = CC / (CC + IC) sur chaque thème. Classement établi sur les thèmes jugés au moins 3 fois quand c'est possible. Les cadres verts signalent les 2 thèmes les mieux et les 2 moins bien arbitrés.`, M, y, { maxWidth: W - 2 * M });
+
+  // Pied de page
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i); doc.setFontSize(8); doc.setTextColor(150, 150, 160);
+    doc.text(`Page ${i} / ${pages}`, W - M, H - 8, { align: 'right' });
+  }
+  doc.save(`statistique_analytique_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 /* ---------------- Observations view ---------------- */
