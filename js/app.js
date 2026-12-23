@@ -901,6 +901,7 @@ function exportStatAnalytiquePdf() {
   const mcCount = rows.filter(r => r.cds === 'MC').length;
   const totalGCT = rows.filter(r => r.cds === 'G-CT-CJ' && r.gctcj).length;
   const goodGCT = rows.filter(r => r.cds === 'G-CT-CJ' && r.gctcj === 'GOOD').length;
+  const errCount = rows.filter(r => r.cds === 'IC' || (r.cds === 'INC' && r.incType !== 'R2')).length;
   const pct = (v) => v != null ? v + ' %' : '-';
 
   // Rubriques : faute (par thème) et violation (par thème)
@@ -934,7 +935,7 @@ function exportStatAnalytiquePdf() {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const M = 14;
-  const GREEN = [22, 163, 74], ORANGE = [232, 96, 12], DARK = [30, 34, 48];
+  const GREEN = [22, 163, 74], RED = [220, 38, 38], ORANGE = [232, 96, 12], DARK = [30, 34, 48];
 
   // En-tête
   doc.setFillColor(...DARK); doc.rect(0, 0, W, 26, 'F');
@@ -953,6 +954,7 @@ function exportStatAnalytiquePdf() {
     head: [['Indicateur', 'Résultat']],
     body: [
       ['Fautes sifflées par match', matchsAnalyses ? (s.fautesSifflees / matchsAnalyses).toFixed(1) : '-'],
+      ['Erreurs (IC + INC) par match', matchsAnalyses ? (errCount / matchsAnalyses).toFixed(1) : '-'],
       ['MC par match', matchsAnalyses ? (mcCount / matchsAnalyses).toFixed(1) : '-'],
       ["Moyenne d'évaluation", avgEval != null ? avgEval : '-'],
       ['Bons coups de sifflet', pct(s.pctBons)],
@@ -972,14 +974,17 @@ function exportStatAnalytiquePdf() {
   const line = (x) => `${nameOf(x)}  -  ${x.pct} % (${x.cc}/${x.n})`;
   const boxH = 12 + Math.max(best.length, worst.length, 1) * 6.5 + 2;
   if (y + boxH > H - 20) { doc.addPage(); y = 20; }
-  doc.setDrawColor(...GREEN); doc.setLineWidth(0.9); doc.roundedRect(M, y, W - 2 * M, boxH, 2, 2, 'S');
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...GREEN);
-  doc.text('Les 2 mieux arbitrés', M + 4, y + 7);
-  doc.text('Les 2 moins bien arbitrés', M + (W - 2 * M) / 2 + 2, y + 7);
+  const halfW = (W - 2 * M) / 2 - 2;
+  doc.setLineWidth(0.9);
+  doc.setDrawColor(...GREEN); doc.roundedRect(M, y, halfW, boxH, 2, 2, 'S');
+  doc.setDrawColor(...RED); doc.roundedRect(M + halfW + 4, y, halfW, boxH, 2, 2, 'S');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+  doc.setTextColor(...GREEN); doc.text('Les 2 mieux arbitrés', M + 4, y + 7);
+  doc.setTextColor(...RED); doc.text('Les 2 moins bien arbitrés', M + halfW + 8, y + 7);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(30, 30, 30);
   if (!sorted.length) doc.text('Pas encore assez de données.', M + 4, y + 14);
-  best.forEach((x, i) => doc.text(line(x), M + 4, y + 14 + i * 6.5, { maxWidth: (W - 2 * M) / 2 - 8 }));
-  worst.forEach((x, i) => doc.text(line(x), M + (W - 2 * M) / 2 + 2, y + 14 + i * 6.5, { maxWidth: (W - 2 * M) / 2 - 8 }));
+  best.forEach((x, i) => doc.text(line(x), M + 4, y + 14 + i * 6.5, { maxWidth: halfW - 8 }));
+  worst.forEach((x, i) => doc.text(line(x), M + halfW + 8, y + 14 + i * 6.5, { maxWidth: halfW - 8 }));
   y += boxH + 10;
 
   // Tableaux par rubrique
@@ -1004,12 +1009,13 @@ function exportStatAnalytiquePdf() {
       body,
       styles: { fontSize: 9.5, cellPadding: 2.2, lineColor: [225, 228, 235], lineWidth: { bottom: 0.2 } },
       headStyles: { fillColor: DARK, textColor: 255, lineWidth: 0 },
-      columnStyles: { 0: { cellWidth: 46, fontStyle: 'bold' }, 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center', fontStyle: 'bold' }, 4: { halign: 'right', textColor: GREEN, fontStyle: 'bold' } },
+      columnStyles: { 0: { cellWidth: 46, fontStyle: 'bold' }, 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center', fontStyle: 'bold' }, 4: { halign: 'right', fontStyle: 'bold' } },
+      didParseCell: (d) => { if (d.section === 'body' && d.column.index === 4) { if (d.cell.raw === 'Point fort') d.cell.styles.textColor = GREEN; if (d.cell.raw === 'À travailler') d.cell.styles.textColor = RED; } },
       didDrawCell: (d) => {
         if (d.section !== 'body') return;
         const tag = d.row.raw && d.row.raw[4];
         if (tag !== 'Point fort' && tag !== 'À travailler') return;
-        doc.setDrawColor(...GREEN); doc.setLineWidth(0.7);
+        doc.setDrawColor(...(tag === 'Point fort' ? GREEN : RED)); doc.setLineWidth(0.7);
         const { x, y: cy, width, height } = d.cell;
         doc.line(x, cy, x + width, cy); doc.line(x, cy + height, x + width, cy + height);
         if (d.column.index === 0) doc.line(x, cy, x, cy + height);
@@ -1023,7 +1029,7 @@ function exportStatAnalytiquePdf() {
 
   if (y > H - 28) { doc.addPage(); y = 20; }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 130);
-  doc.text(`Justesse = CC / (CC + IC) sur chaque thème. Classement établi sur les thèmes jugés au moins 3 fois quand c'est possible. Les cadres verts signalent les 2 thèmes les mieux et les 2 moins bien arbitrés.`, M, y, { maxWidth: W - 2 * M });
+  doc.text(`Justesse = CC / (CC + IC) sur chaque thème. Classement établi sur les thèmes jugés au moins 3 fois quand c'est possible. Cadre vert : les 2 thèmes les mieux arbitrés. Cadre rouge : les 2 thèmes à travailler. Erreurs = IC + INC (hors INC en R2).`, M, y, { maxWidth: W - 2 * M });
 
   // Pied de page
   const pages = doc.getNumberOfPages();
