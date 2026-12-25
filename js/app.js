@@ -167,7 +167,7 @@ function computePbpStats(rows) {
   // Ratio CW : uniquement les CW dans le bon timing, puis CC (bon) contre IC/MC (mauvais)
   const cwBonTiming = rows.filter(r => r.timing === 'CW' && r.bonTiming === 'Oui');
   const bonsCW = cwBonTiming.filter(r => r.cds === 'CC').length;
-  const mauvaisCW = cwBonTiming.filter(r => r.cds === 'IC' || r.cds === 'MC').length;
+  const mauvaisCW = cwBonTiming.filter(r => r.cds === 'IC' || r.cds === 'MC' || (r.cds === 'INC' && r.incType !== 'R2')).length;
   const totalCW = bonsCW + mauvaisCW;
   const pctBonCW = totalCW ? Math.round((bonsCW / totalCW) * 100) : null;
   const simuJuges = rows.filter(r => r.cds === 'SIMU' && r.simu);
@@ -788,7 +788,7 @@ function exportPbpPdf(match, rows) {
 function pctBonneFor(rows, predicate) {
   const matching = rows.filter(predicate);
   const cc = matching.filter(r => r.cds === 'CC').length;
-  const ic = matching.filter(r => r.cds === 'IC').length;
+  const ic = matching.filter(r => r.cds === 'IC' || (r.cds === 'INC' && r.incType !== 'R2')).length;
   const denom = cc + ic;
   return denom ? Math.round((cc / denom) * 100) : null;
 }
@@ -883,7 +883,7 @@ function renderStatAnalytique() {
 function themeStat(rows, pred) {
   const matching = rows.filter(pred);
   const cc = matching.filter(r => r.cds === 'CC').length;
-  const ic = matching.filter(r => r.cds === 'IC').length;
+  const ic = matching.filter(r => r.cds === 'IC' || (r.cds === 'INC' && r.incType !== 'R2')).length;
   const n = cc + ic;
   return { cc, ic, n, pct: n ? Math.round((cc / n) * 100) : null };
 }
@@ -1005,7 +1005,7 @@ function exportStatAnalytiquePdf() {
     if (!body.length) body.push([{ content: 'Aucune donnée pour cette rubrique.', colSpan: 5, styles: { textColor: [120, 120, 130] } }]);
     doc.autoTable({
       startY: y + 3, theme: 'plain', margin: { left: M, right: M },
-      head: [['Thème', 'Bonnes (CC)', 'Incorrectes (IC)', 'Justesse', '']],
+      head: [['Thème', 'Bonnes (CC)', 'Incorrectes (IC + INC)', 'Justesse', '']],
       body,
       styles: { fontSize: 9.5, cellPadding: 2.2, lineColor: [225, 228, 235], lineWidth: { bottom: 0.2 } },
       headStyles: { fillColor: DARK, textColor: 255, lineWidth: 0 },
@@ -1029,7 +1029,7 @@ function exportStatAnalytiquePdf() {
 
   if (y > H - 28) { doc.addPage(); y = 20; }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 130);
-  doc.text(`Justesse = CC / (CC + IC) sur chaque thème. Classement établi sur les thèmes jugés au moins 3 fois quand c'est possible. Cadre vert : les 2 thèmes les mieux arbitrés. Cadre rouge : les 2 thèmes à travailler. Erreurs = IC + INC (hors INC en R2).`, M, y, { maxWidth: W - 2 * M });
+  doc.text(`Justesse = CC / (CC + IC + INC) sur chaque thème. Classement établi sur les thèmes jugés au moins 3 fois quand c'est possible. Cadre vert : les 2 thèmes les mieux arbitrés. Cadre rouge : les 2 thèmes à travailler. Erreurs = IC + INC (hors INC en R2).`, M, y, { maxWidth: W - 2 * M });
 
   // Pied de page
   const pages = doc.getNumberOfPages();
